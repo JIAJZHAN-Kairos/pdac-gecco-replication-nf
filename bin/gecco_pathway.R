@@ -1,7 +1,8 @@
 #!/usr/bin/env Rscript
 # Pathway analysis in the manner of Feigin et al. 2017 (Online Methods section 4; DAVID with Bonferroni
-# P < 0.05). DAVID is replaced by an offline hypergeometric test on MSigDB 7.5.1 (msigdbr):
-# GO biological process (in place of GOTERM_BP_FAT) and KEGG; DAVID's SP_PIR_KEYWORDS, PANTHER and
+# P < 0.05). DAVID is replaced by a hypergeometric test on MSigDB gene sets (msigdbr; version in
+# pathway_versions.<mode>.tsv):
+# GO biological process (in place of GOTERM_BP_FAT) and KEGG (legacy KEGG, as DAVID used); DAVID's SP_PIR_KEYWORDS, PANTHER and
 # SMART categories have no offline equivalent here. Bonferroni within each collection.
 # Gene lists (TFP -> gene by the GECCO rule: TFP +/- 2 kb overlapping genes_ensembl; the gene with the
 # most overlaps, ties to the larger Ensembl ID, as `sort -rg | head -1` does):
@@ -40,9 +41,16 @@ lists <- list(clusters_gt5 = unique(rs[n_donors > min_d & !is.na(ensg), ensg]),
               suz12_mutated = suz_rec,
               suz12_never = setdiff(unique(suz$ensg), suz_rec))
 
-cols <- list(GO_BP = msigdbr(species = "Homo sapiens", category = "C5", subcategory = "GO:BP"),
-             KEGG = msigdbr(species = "Homo sapiens", category = "C2", subcategory = "CP:KEGG"))
-idcol <- if ("ensembl_gene" %in% names(cols[[1]])) "ensembl_gene" else "human_ensembl_gene"
+# msigdbr >= 10 downloads the gene sets (msigdbdf) at first use and calls KEGG "CP:KEGG_LEGACY"
+v10 <- packageVersion("msigdbr") >= "10.0.0"
+sets <- function(col, sub) if (v10) msigdbr(species = "Homo sapiens", collection = col, subcollection = sub) else
+  msigdbr(species = "Homo sapiens", category = col, subcategory = sub)
+cols <- list(GO_BP = sets("C5", "GO:BP"), KEGG = sets("C2", if (v10) "CP:KEGG_LEGACY" else "CP:KEGG"))
+idcol <- intersect(c("ensembl_gene", "db_ensembl_gene", "human_ensembl_gene"), names(cols[[1]]))[1]
+ver <- c(msigdbr = as.character(packageVersion("msigdbr")),
+         msigdbdf = tryCatch(as.character(packageVersion("msigdbdf")), error = function(e) NA_character_))
+fwrite(data.table(package = names(ver), version = ver), paste0("pathway_versions.", mode, ".tsv"), sep = "\t")
+print(ver)
 res <- list()
 for (cn in names(cols)) {
   m <- unique(as.data.table(cols[[cn]])[, .(term = gs_name, ensg = get(idcol))])
