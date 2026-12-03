@@ -31,7 +31,11 @@ Both pieces of code are fetched at pinned commits at run time; nothing of theirs
 ## Deviations that apply to both modes
 * Mutations: GRCh38 calls lifted to hg19 (strict, one chain hit). SNVs only are given to FunSeq2;
   FunSeq2 sends other records to its indel branch, which `Recur.Summary` (and so GECCO) does not
-  use. `TFMpvalue-sc2pv` (indel motif scoring only) is a placeholder that fails if called.
+  use.
+* `TFMpvalue-sc2pv` (FunSeq2 calls it to score SNV motif gains) is built from the TFM-Pvalue
+  sources (Touzet & Varré 2007) at [blinard-BIOINFO/libtfmpvalue](https://github.com/blinard-BIOINFO/libtfmpvalue)
+  fd24b24, with the original Makefile flags (`-O3 -DJASPAR=1 -DPROGRAM=1`), and checked on a
+  test matrix. It does not change `Recur.Summary` or the GECCO steps.
 * FunSeq2 runs donors in batches; `Recur.Summary` is recomputed once over all batches with
   FunSeq2's own `recur` routine.
 * Expression: CPM from raw counts in place of ICGC FPKM (the per-gene test is unchanged by gene
@@ -39,3 +43,5 @@ Both pieces of code are fetched at pinned commits at run time; nothing of theirs
 * bedtools 2.23.0 and tabix 0.2.6 (2015 versions; FunSeq2 uses `tabix -B`); `intersectBed` and
   `fastaFromBed` are mapped onto `bedtools intersect` / `getfasta`.
 * Permutations use numpy's unseeded generator, as in the original.
+* If `qvalue` cannot estimate π0 (the smoother fails when the P values cover a narrow range),
+  q values are computed with π0 = 1 (Benjamini–Hochberg); `fdr_summary.<mode>.tsv` says which.

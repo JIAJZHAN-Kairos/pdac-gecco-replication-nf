@@ -23,6 +23,33 @@ process FETCH_CODE {
     """
 }
 
+process BUILD_TFM {
+    container params.funseq_container
+    cpus 1; memory '2 GB'; time '1h'
+    errorStrategy 'retry'; maxRetries 2
+    storeDir "${params.store}/code/tfmpvalue_${params.tfm_sha}"
+    output:
+    path 'TFMpvalue-sc2pv', emit: bin
+    path 'tfm_check.txt'
+    script:
+    """
+    set -o pipefail
+    wget -q -O t.tgz https://codeload.github.com/blinard-BIOINFO/libtfmpvalue/tar.gz/${params.tfm_sha}
+    mkdir t && tar xzf t.tgz -C t --strip-components=1
+    cxx=\$(command -v g++ || command -v x86_64-conda-linux-gnu-g++)
+    # Makefile target TFMpvalue-sc2pv: g++ -O3 -DJASPAR=1 -DPROGRAM=1 <sources>
+    (cd t && \$cxx -O3 -DJASPAR=1 -DPROGRAM=1 src/TFMpvalue.cpp src/Matrix.cpp src/ArgumentException.cpp \
+        src/FileException.cpp src/ParseException.cpp -Iinclude -o ../TFMpvalue-sc2pv)
+    # check on a log-odds matrix written the way FunSeq2 writes pwm/<motif> (rows A C G T, tab separated)
+    printf '1.2\t-1.5\t-1.5\t-1.5\n-1.5\t1.2\t-1.5\t-1.5\n-1.5\t-1.5\t1.2\t-1.5\n-1.5\t-1.5\t-1.5\t1.2\n' > m.txt
+    out=\$(./TFMpvalue-sc2pv -a 0.25 -c 0.25 -g 0.25 -t 0.25 -s 4.7 -m m.txt -w)
+    echo "\$out" > tfm_check.txt
+    # only ACGT (score 4.8) reaches 4.7; next best word scores 2.1: P = 1/256
+    echo "\$out" | awk '{ d = \$3 - 1/256; if (d < 0) d = -d; print "P", \$3; exit (d > 1e-6) }'
+    rm -rf t t.tgz m.txt
+    """
+}
+
 process FUNSEQ_DATA {
     container params.tools_container
     cpus 2; memory '4 GB'; time '12h'
@@ -114,12 +141,13 @@ process FUNSEQ {
     tuple val(mode), path(beds, stageAs: 'beds/*')
     path code
     path data
+    path tfm
     output:
     tuple val(mode), path("Output.${mode}.${task.index}.vcf"), emit: vcf
     path '*.log'
     script:
     """
-    run_funseq_batch.sh ${code} ${data} beds ${task.cpus} Output.${mode}.${task.index}.vcf
+    run_funseq_batch.sh ${code} ${data} beds ${task.cpus} Output.${mode}.${task.index}.vcf ${tfm}
     mv funseq.log funseq.${mode}.${task.index}.log
     """
 }
@@ -208,6 +236,7 @@ workflow {
 
     code = FETCH_CODE()
     fsdata = FUNSEQ_DATA()
+    tfm = BUILD_TFM()
     prep = PREP_HG19(file(params.maf), file("${params.resources}/hg38ToHg19.over.chain.gz"))
     beds = DONOR_BEDS(prep.snv, file(params.hg19_fasta), file("${params.hg19_fasta}.fai"), prep.filter, file(params.rna_patients))
     expr = EXPR_PREP(file(params.expr_counts), file(params.expr_samples), file("${params.resources}/gencode.v41.annotation.gtf.gz"), beds.donors)
@@ -215,7 +244,7 @@ workflow {
     batches = beds.asis.flatten().collate(params.funseq_batch).map { ['asis', it] }
         .mix(beds.fixed.flatten().collate(params.funseq_batch).map { ['fixed', it] })
         .filter { modes.contains(it[0]) }
-    fs = FUNSEQ(batches, code.funseq, fsdata.full)
+    fs = FUNSEQ(batches, code.funseq, fsdata.full, tfm.bin)
     rc = RECUR(fs.vcf.groupTuple(), code.funseq, fsdata.lite)
     tfp = GECCO_TFP(rc.recur, code.gecco, fsdata.lite)
     pv = GECCO_PVAL(tfp.splits.flatMap { m, sp -> (sp instanceof List ? sp : [sp]).collect { f -> [m, f] } }, code.gecco, expr.exp)
