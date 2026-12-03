@@ -8,7 +8,8 @@
 set -euo pipefail
 code=$(readlink -f "$1"); data=$(readlink -f "$2"); beds=$(readlink -f "$3"); par=$4; out=$5
 work=$PWD
-mkdir -p fs && tar xzf "$code" -C fs
+# funseq2.1.0.tar.gz in the FunSeq2 repo is gzip-compressed twice
+mkdir -p fs && pigz -dc "$code" | pigz -dc | tar xf - -C fs
 cd fs/funseq2-1.0
 ln -s "$data" data
 mkdir -p wbin

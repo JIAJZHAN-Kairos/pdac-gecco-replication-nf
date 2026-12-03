@@ -139,7 +139,7 @@ process RECUR {
     path 'recur_counts.tsv'
     script:
     """
-    mkdir fs && tar xzf ${code} -C fs
+    mkdir fs && pigz -dc ${code} | pigz -dc | tar xf - -C fs
     cat ${vcfs} > Output.vcf
     funseq_recur.pl fs/funseq2-1.0/Funseq2/lib Output.vcf ${lite} Recur.Summary Candidates.Summary
     printf "donors\\t%s\\nsnv_records\\t%s\\nrecur_lines\\t%s\\ntfp_lines\\t%s\\n" \\
