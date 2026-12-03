@@ -7,12 +7,14 @@
 #   * "proximal" = the GECCO rule: TFP within 2 kb of the gene (genes_ensembl, hg19);
 #   * activators / repressors: EMS more than 1 SD above / below the mean EMS; their TFP class
 #     mutation rates (TFP_mutation_rates) are compared with the remaining ("balanced") classes.
+#     Note: GECCO's TFP_mutation_rates (gecco.sh) divides recurrent TFPs by the number of TFP
+#     elements of the class in TFP_stats (column 2), not by their total length.
 # Expression is FPKM, as in the paper: raw counts / (GENCODE v41 union exon length in kb) /
 # (library size in millions).
 # Args: mode EXP/exp_seq.cleaned expr_donors.tsv gencode.gtf.gz ENCODE.annotation.gz genes_ensembl TFP_mutation_rates
 suppressPackageStartupMessages(library(data.table))
 a <- commandArgs(TRUE); mode <- a[1]
-ex <- fread(a[2], header = FALSE, col.names = c("donor", "norm", "raw", "ensg"), select = c(1, 3, 4))
+ex <- fread(a[2], header = FALSE, col.names = c("donor", "raw", "ensg"), select = c(1, 3, 4))
 ed <- fread(a[3])
 gt <- fread(cmd = paste("gzip -dc", shQuote(a[4]), "| awk -F'\\t' '$3==\"exon\"'"), header = FALSE, sep = "\t",
             select = c(1, 4, 5, 9))

@@ -18,7 +18,7 @@ model <- a[1]; n_ctrl <- as.integer(a[8]); cpus <- as.integer(a[9]); min_mut <- 
 set.seed(20261204)
 rows <- fread(a[2])
 cov <- fread(a[4]); du <- fread(a[6])
-ex <- fread(a[3], header = FALSE, col.names = c("donor", "norm", "raw", "ensg"), select = c(1, 3, 4))
+ex <- fread(a[3], header = FALSE, col.names = c("donor", "raw", "ensg"), select = c(1, 3, 4))
 cnt <- dcast(ex, ensg ~ donor, value.var = "raw", fill = 0); rm(ex)
 M <- as.matrix(cnt[, -1]); rownames(M) <- cnt$ensg; rm(cnt)
 
@@ -38,7 +38,7 @@ v <- voom(dge, X0)
 E <- v$E; W <- v$weights; rownames(W) <- rownames(E)
 cat(model, "donors", ncol(E), "genes kept", nrow(E), "of", nrow(M), "\n")
 if (model == "full") {
-  gcn <- fread(a[5])
+  gcn <- fread(cmd = paste("gzip -dc", shQuote(a[5])))
   CN <- as.matrix(gcn[, cov$gecco_id, with = FALSE]); rownames(CN) <- gcn$ensg
 }
 strata <- split(seq_len(ncol(E)), cov$stratum)
@@ -83,6 +83,7 @@ u[, `:=`(t = res[, 1], p_perm = res[, 2], n_perm = res[, 3], p_param = res[, 4])
 u[, status := ifelse(is.na(t), ifelse(ensg %in% rownames(E), "too_few_mut", "low_expr"), "tested")]
 note <- "qvalue default"
 ok <- u$status == "tested"
+if (!any(ok)) stop("no testable rows")
 u[ok, q := tryCatch(qvalue(p_perm)$qvalues, error = function(e) {
   note <<- paste("qvalue failed:", conditionMessage(e), "-> pi0 = 1 (BH)"); qvalue(p_perm, pi0 = 1)$qvalues })]
 
