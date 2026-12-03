@@ -1,0 +1,41 @@
+# pdac-gecco-replication-nf
+
+Replication of Feigin et al. 2017, *Recurrent noncoding regulatory mutations in pancreatic ductal
+adenocarcinoma*, Nat Genet 49:825 (doi:10.1038/ng.3861), on a larger PDAC whole-genome cohort,
+using the authors' own code: [schatzlab/GECCO](https://github.com/schatzlab/GECCO) (e2730d1) and
+FunSeq2 2.1.0 ([gersteinlab/FunSeq2](https://github.com/gersteinlab/FunSeq2) dc0c857, frozen
+`funseq2.1.0.tar.gz`, data context `FunSeq2.1.0_data` from the Khurana lab mirror).
+
+Both pieces of code are fetched at pinned commits at run time; nothing of theirs is copied here.
+
+## Steps
+| process | what it does | source |
+|---|---|---|
+| PREP_HG19 | unique records per donor; drop donors with < 100 records or > 3 × SD (population SD); SNVs → hg19 | `process_SSMs.sh` |
+| DONOR_BEDS | REF check against hg19; one BED per donor (`DO<patient>.bed`) | `process_SSMs.py` |
+| EXPR_PREP | `EXP/exp_seq.cleaned` (donor, CPM, count, Ensembl ID) | `process_exp_data.py` |
+| FUNSEQ | `run.sh -f <beds> -inf bed -nc` in batches | `process_ICGC_data.sh` |
+| RECUR | `Funseq_SNV::recur` over all batches → `Recur.Summary` | FunSeq2 `funseq2.pl` |
+| GECCO_TFP | TFP elements, TFP class mutation rates, split into 256 files | `gecco.sh`, `install_funseq2.sh` |
+| GECCO_PVAL | gene within 2 kb, mutated vs other donors, permutation P | `calculate_pvalues.sh/.py` |
+| GECCO_FDR | ≥ 3 mutated donors with expression, `qvalue` | `calculate_false_discovery.sh/.R` |
+
+## Two modes
+* **asis**: the original code and conventions, including
+  * BED coordinates copied from ICGC SSM style (1-based, start = end for an SNV);
+  * the `break` in `calculate_pvalues.sh` that stops each of the 256 splits after 100 TFPs;
+  * `grep -v "E-"`, which drops expression values written in scientific notation;
+  * dropping rows with P = 0 after `qvalue`.
+* **fixed**: 0-based BED, no `break`, no `grep -v "E-"`, rows with P = 0 kept.
+
+## Deviations that apply to both modes
+* Mutations: GRCh38 calls lifted to hg19 (strict, one chain hit). SNVs only are given to FunSeq2;
+  FunSeq2 sends other records to its indel branch, which `Recur.Summary` (and so GECCO) does not
+  use. `TFMpvalue-sc2pv` (indel motif scoring only) is a placeholder that fails if called.
+* FunSeq2 runs donors in batches; `Recur.Summary` is recomputed once over all batches with
+  FunSeq2's own `recur` routine.
+* Expression: CPM from raw counts in place of ICGC FPKM (the per-gene test is unchanged by gene
+  length). Symbols mapped to Ensembl IDs with GENCODE v41.
+* bedtools 2.23.0 and tabix 0.2.6 (2015 versions; FunSeq2 uses `tabix -B`); `intersectBed` and
+  `fastaFromBed` are mapped onto `bedtools intersect` / `getfasta`.
+* Permutations use numpy's unseeded generator, as in the original.

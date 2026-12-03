@@ -1,0 +1,223 @@
+#!/usr/bin/env nextflow
+// Replication of Feigin et al. 2017 Nat Genet 49:825 (GECCO, schatzlab/GECCO e2730d1)
+// on the PDAC v2 WGS cohort. FunSeq2 2.1.0 (gersteinlab/FunSeq2 dc0c857) + GECCO scripts,
+// run twice: "asis" (original code and conventions) and "fixed" (documented patches).
+nextflow.enable.dsl = 2
+
+process FETCH_CODE {
+    container params.tools_container
+    cpus 1; memory '2 GB'; time '1h'
+    errorStrategy 'retry'; maxRetries 3
+    storeDir "${params.store}/code/funseq2_${params.funseq_sha}_gecco_${params.gecco_sha}"
+    output:
+    path 'funseq2.1.0.tar.gz', emit: funseq
+    path 'gecco_src', emit: gecco
+    script:
+    """
+    wget -q -O fs.tgz https://codeload.github.com/gersteinlab/FunSeq2/tar.gz/${params.funseq_sha}
+    tar xzf fs.tgz --wildcards --strip-components=1 '*/funseq2.1.0.tar.gz'
+    wget -q -O g.tgz https://codeload.github.com/schatzlab/GECCO/tar.gz/${params.gecco_sha}
+    mkdir gx && tar xzf g.tgz -C gx --strip-components=1 && mv gx/src gecco_src
+    test -s funseq2.1.0.tar.gz && test -s gecco_src/genes_ensembl && test -s gecco_src/calculate_pvalues.sh
+    rm -rf fs.tgz g.tgz gx
+    """
+}
+
+process FUNSEQ_DATA {
+    container params.tools_container
+    cpus 2; memory '4 GB'; time '12h'
+    errorStrategy 'retry'; maxRetries 2
+    storeDir "${params.store}/funseq2.1.0_data"
+    output:
+    path 'FunSeq2.1.0_data', emit: full
+    path 'data_lite', emit: lite
+    script:
+    """
+    set -o pipefail
+    wget -q -O - ${params.funseq_data_url} | tar xf -
+    d=FunSeq2.1.0_data
+    for f in 1kg.phase1.snp.bed.gz 1kg.phase1.snp.bed.gz.tbi All_hg19_RS.bw ENCODE.annotation.gz ENCODE.tf.bound.union.bed \\
+             drm.gene.bed mrm.gene.bed hot.regions.bed sensitive.bed conserved.bed human_g1k_v37.fasta human_ancestor_GRCh37_e59.fa \\
+             motif.PFM motif.score.cut weighted.score.txt gene.strong.selection gencode/gencode.v16.cds.bed gencode/gencode.v16.promoter.bed; do
+      test -s \$d/\$f || { echo "missing \$f"; exit 1; }
+    done
+    python3 -c "import os,sys; t=sum(os.path.getsize(os.path.join(r,f)) for r,_,fs in os.walk('\$d') for f in fs); print(t); sys.exit(t < 14000000000)"
+    mkdir data_lite
+    cp -r \$d/cancer_recurrence \$d/weighted.score.txt \$d/ENCODE.annotation.gz data_lite/
+    """
+}
+
+process PREP_HG19 {
+    container params.adwgs_container
+    cpus 4; memory '48 GB'; time '4h'
+    publishDir "${params.outdir}/mutations", mode: 'copy'
+    input:
+    path maf
+    path chain
+    output:
+    path 'snv_hg19.tsv', emit: snv
+    path 'donor_filter.tsv', emit: filter
+    path 'prep_summary.tsv'
+    script:
+    """
+    export R_LIBS=/opt/adwgs/Rlib OMP_NUM_THREADS=1
+    prep_hg19.R ${maf} ${chain}
+    """
+}
+
+process DONOR_BEDS {
+    container params.tools_container
+    cpus 2; memory '24 GB'; time '2h'
+    publishDir "${params.outdir}/mutations", mode: 'copy', pattern: '*.tsv'
+    input:
+    path snv
+    path fasta
+    path fai
+    path filt
+    path rna
+    output:
+    path 'beds_asis/*.bed', emit: asis
+    path 'beds_fixed/*.bed', emit: fixed
+    path 'donors_used.tsv', emit: donors
+    path 'ref_check.tsv'
+    script:
+    """
+    donor_beds.py ${snv} ${fasta} ${fai} ${filt} ${rna} ${params.pilot_n}
+    """
+}
+
+process EXPR_PREP {
+    container params.r_container
+    cpus 2; memory '24 GB'; time '2h'
+    publishDir "${params.outdir}/expression", mode: 'copy', pattern: '*.tsv'
+    input:
+    path counts
+    path samples
+    path gtf
+    path donors
+    output:
+    path 'EXP', emit: exp
+    path '*.tsv'
+    script:
+    """
+    expr_prep.R ${counts} ${samples} ${gtf} ${donors}
+    """
+}
+
+process FUNSEQ {
+    tag "${mode}_${task.index}"
+    container params.funseq_container
+    cpus params.funseq_cpus; memory "${params.funseq_mem_gb} GB"; time '48h'
+    errorStrategy 'retry'; maxRetries 1
+    publishDir "${params.outdir}/funseq/${mode}", mode: 'copy', pattern: '*.{log,error.log}'
+    input:
+    tuple val(mode), path(beds, stageAs: 'beds/*')
+    path code
+    path data
+    output:
+    tuple val(mode), path("Output.${mode}.${task.index}.vcf"), emit: vcf
+    path '*.log'
+    script:
+    """
+    run_funseq_batch.sh ${code} ${data} beds ${task.cpus} Output.${mode}.${task.index}.vcf
+    mv funseq.log funseq.${mode}.${task.index}.log
+    """
+}
+
+process RECUR {
+    tag "${mode}"
+    container params.funseq_container
+    cpus 2; memory '32 GB'; time '12h'
+    publishDir "${params.outdir}/funseq/${mode}", mode: 'copy'
+    input:
+    tuple val(mode), path(vcfs)
+    path code
+    path lite
+    output:
+    tuple val(mode), path("Recur.Summary"), emit: recur
+    path 'Candidates.Summary'
+    path 'recur_counts.tsv'
+    script:
+    """
+    mkdir fs && tar xzf ${code} -C fs
+    cat ${vcfs} > Output.vcf
+    funseq_recur.pl fs/funseq2-1.0/Funseq2/lib Output.vcf ${lite} Recur.Summary Candidates.Summary
+    printf "donors\\t%s\\nsnv_records\\t%s\\nrecur_lines\\t%s\\ntfp_lines\\t%s\\n" \\
+      "\$(grep -o 'SAMPLE=[^;]*' Output.vcf | sort -u | wc -l)" "\$(grep -c 'SAMPLE=' Output.vcf)" \\
+      "\$(wc -l < Recur.Summary)" "\$(grep -c TFP Recur.Summary || true)" > recur_counts.tsv
+    rm Output.vcf
+    """
+}
+
+process GECCO_TFP {
+    tag "${mode}"
+    container params.funseq_container
+    cpus 1; memory '8 GB'; time '6h'
+    publishDir "${params.outdir}/gecco/${mode}", mode: 'copy', pattern: '{Recur.Summary.TFP.bed,TFP_mutation_rates,TFP_stats}'
+    input:
+    tuple val(mode), path(recur)
+    path gecco
+    path lite
+    output:
+    tuple val(mode), path('split_files/split_*'), emit: splits
+    path 'Recur.Summary.TFP.bed'
+    path 'TFP_mutation_rates'
+    path 'TFP_stats'
+    script:
+    """
+    gecco_tfp.sh ${gecco} ${recur} ${lite}/ENCODE.annotation.gz ${params.n_splits}
+    """
+}
+
+process GECCO_PVAL {
+    tag "${mode}_${split.name}"
+    container params.funseq_container
+    cpus 1; memory '4 GB'; time '24h'
+    errorStrategy 'retry'; maxRetries 2
+    input:
+    tuple val(mode), path(split)
+    path gecco
+    path exp, stageAs: 'EXP'
+    output:
+    tuple val(mode), path("${split.name}_done"), emit: done
+    script:
+    """
+    gecco_pvalues.sh ${gecco} ${split} ${mode} ${params.n_perm}
+    """
+}
+
+process GECCO_FDR {
+    tag "${mode}"
+    container params.r_container
+    cpus 1; memory '8 GB'; time '2h'
+    publishDir "${params.outdir}/gecco/${mode}", mode: 'copy'
+    input:
+    tuple val(mode), path(done)
+    output:
+    path '*.tsv'
+    script:
+    """
+    gecco_fdr.R ${mode} 3 ${done}
+    """
+}
+
+workflow {
+    ['maf', 'resources', 'store', 'outdir', 'adwgs_container', 'r_container', 'expr_counts', 'expr_samples', 'rna_patients', 'hg19_fasta']
+        .each { if (!params[it]) error "--${it} is required" }
+    def modes = params.modes.tokenize(',')
+
+    code = FETCH_CODE()
+    fsdata = FUNSEQ_DATA()
+    prep = PREP_HG19(file(params.maf), file("${params.resources}/hg38ToHg19.over.chain.gz"))
+    beds = DONOR_BEDS(prep.snv, file(params.hg19_fasta), file("${params.hg19_fasta}.fai"), prep.filter, file(params.rna_patients))
+    expr = EXPR_PREP(file(params.expr_counts), file(params.expr_samples), file("${params.resources}/gencode.v41.annotation.gtf.gz"), beds.donors)
+
+    batches = beds.asis.flatten().collate(params.funseq_batch).map { ['asis', it] }
+        .mix(beds.fixed.flatten().collate(params.funseq_batch).map { ['fixed', it] })
+        .filter { modes.contains(it[0]) }
+    fs = FUNSEQ(batches, code.funseq, fsdata.full)
+    rc = RECUR(fs.vcf.groupTuple(), code.funseq, fsdata.lite)
+    tfp = GECCO_TFP(rc.recur, code.gecco, fsdata.lite)
+    pv = GECCO_PVAL(tfp.splits.flatMap { m, sp -> (sp instanceof List ? sp : [sp]).collect { f -> [m, f] } }, code.gecco, expr.exp)
+    GECCO_FDR(pv.done.groupTuple())
+}
