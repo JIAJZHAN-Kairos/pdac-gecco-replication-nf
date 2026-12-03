@@ -45,3 +45,12 @@ Both pieces of code are fetched at pinned commits at run time; nothing of theirs
 * Permutations use numpy's unseeded generator, as in the original.
 * If `qvalue` cannot estimate π0 (the smoother fails when the P values cover a narrow range),
   q values are computed with π0 = 1 (Benjamini–Hochberg); `fdr_summary.<mode>.tsv` says which.
+
+## Added modules (not in GECCO)
+| process | what it does |
+|---|---|
+| BUILD_TFM | compiles `TFMpvalue-sc2pv` for FunSeq2 (see above) |
+| BUILD_COV | purity, ploidy and gene copy number per donor: PURPLE (HMF, internal, APGI) or PCAWG consensus (PACA-AU/CA PCAWG donors); `log2((CN + 0.1) / (ploidy + 0.1))` |
+| GECCO_CORR | corrected expression test on the GECCO TFP → gene links and mutated-donor sets (fixed mode): voom log-CPM with precision weights, weighted model `expr ~ batch [+ purity + gene CN] + mutated`, P from permuting "mutated" within RNA batch × mutation-burden tertile (1,000 → 10,000 → 100,000 while P stays small), `qvalue`. Models: `full` (donors with covariates) and `batch` (all RNA donors). Negative control: each mutated-donor set against 20 random expressed genes on other chromosomes; P should be uniform there |
+| GECCO_EMS | expression modulation score per TFP class, from the paper's Online Methods §8 (the code is not in the repository): FPKM, genes with 0 in ≥ 90 % of donors dropped, mean over donors of log2(mean proximal / mean non-proximal); activator / repressor = EMS beyond 1 SD of the mean; their class mutation rates against the rest (Wilcoxon, t test) |
+| GECCO_PATHWAY | hypergeometric enrichment, MSigDB 7.5.1 GO:BP and KEGG (offline stand-in for DAVID; SP_PIR_KEYWORDS, PANTHER and SMART not available), Bonferroni < 0.05; lists: genes near TFPs mutated in > 5 donors, genes near recurrently mutated SUZ12 TFPs, genes near SUZ12 TFPs never recurrently mutated; universes genome and TFP-proximal |

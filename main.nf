@@ -124,7 +124,8 @@ process EXPR_PREP {
     path donors
     output:
     path 'EXP', emit: exp
-    path '*.tsv'
+    path 'expr_donors.tsv', emit: donors
+    path 'expr_summary.tsv'
     script:
     """
     expr_prep.R ${counts} ${samples} ${gtf} ${donors}
@@ -188,8 +189,7 @@ process GECCO_TFP {
     path lite
     output:
     tuple val(mode), path('split_files/split_*'), emit: splits
-    path 'Recur.Summary.TFP.bed'
-    path 'TFP_mutation_rates'
+    tuple val(mode), path('Recur.Summary.TFP.bed'), path('TFP_mutation_rates'), emit: tfp
     path 'TFP_stats'
     script:
     """
@@ -222,10 +222,88 @@ process GECCO_FDR {
     input:
     tuple val(mode), path(done)
     output:
+    tuple val(mode), path("Recur.Summary.TFP.processed.${mode}.tsv"), emit: processed
     path '*.tsv'
     script:
     """
     gecco_fdr.R ${mode} 3 ${done}
+    """
+}
+
+// ---- added modules (not in GECCO): covariates, corrected model, EMS, pathways ----
+process BUILD_COV {
+    container params.r_container
+    cpus 2; memory '32 GB'; time '4h'
+    publishDir "${params.outdir}/corrected", mode: 'copy', pattern: '*.tsv'
+    input:
+    path cov_dir, stageAs: 'cov'
+    path gtf
+    path expr_donors
+    output:
+    tuple path('cov_donors.tsv'), path('gene_cn.tsv.gz'), emit: cov
+    path 'cov_summary.tsv'
+    script:
+    """
+    build_covariates.R cov/cov_manifest.tsv cov/purple_cnv_gene cov/purple_purity \\
+      cov/pcawg/all_samples.consensus_CN.by_gene.170214.txt.gz cov/pcawg/consensus.20170217.purity.ploidy.txt.gz \\
+      ${gtf} ${expr_donors}
+    """
+}
+
+process GECCO_CORR {
+    tag "${mode}_${model}"
+    container params.r_container
+    cpus params.corr_cpus; memory "${params.corr_mem_gb} GB"; time '48h'
+    publishDir "${params.outdir}/corrected/${mode}", mode: 'copy'
+    input:
+    tuple val(mode), path(processed), val(model)
+    path exp, stageAs: 'EXP'
+    tuple path(cov), path(gcn)
+    path donors
+    path gecco
+    output:
+    path '*.tsv'
+    script:
+    """
+    gecco_corrected.R ${model} ${processed} EXP/exp_seq.cleaned ${cov} ${gcn} ${donors} ${gecco}/genes_ensembl \\
+      ${params.n_control} ${task.cpus} 3
+    """
+}
+
+process GECCO_EMS {
+    tag "${mode}"
+    container params.r_container
+    cpus 2; memory '48 GB'; time '6h'
+    publishDir "${params.outdir}/ems", mode: 'copy'
+    input:
+    tuple val(mode), path(bed), path(rates)
+    path exp, stageAs: 'EXP'
+    path expr_donors
+    path gtf
+    path lite
+    path gecco
+    output:
+    path '*.tsv'
+    script:
+    """
+    gecco_ems.R ${mode} EXP/exp_seq.cleaned ${expr_donors} ${gtf} ${lite}/ENCODE.annotation.gz ${gecco}/genes_ensembl ${rates}
+    """
+}
+
+process GECCO_PATHWAY {
+    tag "${mode}"
+    container params.r_container
+    cpus 1; memory '24 GB'; time '6h'
+    publishDir "${params.outdir}/pathway", mode: 'copy'
+    input:
+    tuple val(mode), path(bed), path(rates)
+    path gecco
+    path lite
+    output:
+    path '*.tsv'
+    script:
+    """
+    gecco_pathway.R ${mode} ${bed} ${gecco}/genes_ensembl ${lite}/ENCODE.annotation.gz ${params.pathway_min_donors}
     """
 }
 
@@ -248,5 +326,15 @@ workflow {
     rc = RECUR(fs.vcf.groupTuple(), code.funseq, fsdata.lite)
     tfp = GECCO_TFP(rc.recur, code.gecco, fsdata.lite)
     pv = GECCO_PVAL(tfp.splits.flatMap { m, sp -> (sp instanceof List ? sp : [sp]).collect { f -> [m, f] } }, code.gecco, expr.exp)
-    GECCO_FDR(pv.done.groupTuple())
+    fdr = GECCO_FDR(pv.done.groupTuple())
+
+    gtf = file("${params.resources}/gencode.v41.annotation.gtf.gz")
+    GECCO_EMS(tfp.tfp, expr.exp, expr.donors, gtf, fsdata.lite, code.gecco)
+    GECCO_PATHWAY(tfp.tfp, code.gecco, fsdata.lite)
+    if (params.cov_dir) {
+        cov = BUILD_COV(file(params.cov_dir), gtf, expr.donors)
+        corr_in = fdr.processed.filter { params.corr_modes.tokenize(',').contains(it[0]) }
+            .combine(Channel.fromList(params.corr_models.tokenize(',')))
+        GECCO_CORR(corr_in, expr.exp, cov.cov, beds.donors, code.gecco)
+    }
 }
