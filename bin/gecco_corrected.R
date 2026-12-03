@@ -76,6 +76,17 @@ rows[, n_mut_model := sapply(strsplit(donors, ","), function(z) sum(z %in% cov$g
 u <- unique(rows[n_mut_model >= min_mut, .(ensg, donors, chr)])
 cat("rows", nrow(rows), "rows with >=", min_mut, "mutated donors in model:", rows[n_mut_model >= min_mut, .N],
     "unique tests", nrow(u), "\n")
+finish_empty <- function(reason) {
+  # nothing testable (e.g. a small pilot): write empty outputs and a summary instead of failing
+  cat(reason, "\n")
+  fwrite(rows[, !c("p", "row_id")], paste0("corrected_", model, ".tsv"), sep = "\t")
+  fwrite(data.table(donors = character(), ensg = character(), t = numeric(), p_perm = numeric()),
+         paste0("corrected_", model, "_unlinked_control.tsv"), sep = "\t")
+  fwrite(data.table(model = model, donors = ncol(E), genes_voom = nrow(E), rows_in = nrow(rows), unique_tests = 0L,
+                    qvalue_note = reason), paste0("corrected_", model, "_summary.tsv"), sep = "\t")
+  quit(save = "no", status = 0)
+}
+if (nrow(u) == 0) finish_empty(paste("no row with >=", min_mut, "mutated donors in this model"))
 xs <- lapply(strsplit(u$donors, ","), function(z) as.numeric(cov$gecco_id %in% z))
 res <- mclapply(seq_len(nrow(u)), function(i) test1(u$ensg[i], xs[[i]]), mc.cores = cpus)
 res <- do.call(rbind, res)
@@ -83,7 +94,7 @@ u[, `:=`(t = res[, 1], p_perm = res[, 2], n_perm = res[, 3], p_param = res[, 4])
 u[, status := ifelse(is.na(t), ifelse(ensg %in% rownames(E), "too_few_mut", "low_expr"), "tested")]
 note <- "qvalue default"
 ok <- u$status == "tested"
-if (!any(ok)) stop("no testable rows")
+if (!any(ok)) finish_empty("no testable row (genes filtered as low expression)")
 u[ok, q := tryCatch(qvalue(p_perm)$qvalues, error = function(e) {
   note <<- paste("qvalue failed:", conditionMessage(e), "-> pi0 = 1 (BH)"); qvalue(p_perm, pi0 = 1)$qvalues })]
 
