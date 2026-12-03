@@ -73,6 +73,9 @@ for (cn in names(cols)) {
   }
 }
 res <- rbindlist(res)
+if (nrow(res) == 0) res <- data.table(list = character(), universe = character(), collection = character(), term = character(),
+                                      k = integer(), K = integer(), n_list = integer(), N = integer(), fold = numeric(),
+                                      p = numeric(), p_bonf = numeric(), genes = character())
 setorder(res, list, universe, collection, p)
 fwrite(res[, .(mode = mode, list, universe, collection, term, k, K, n_list, N, fold, p, p_bonf, genes)],
        paste0("pathway.", mode, ".tsv"), sep = "\t")
