@@ -30,7 +30,7 @@ for (i in which(man$cn_type == "purple")) {
 }
 pc <- man[cn_type == "pcawg"]
 if (nrow(pc)) {
-  pp <- fread(a[5])
+  pp <- fread(cmd = paste("gzip -dc", shQuote(a[5])))
   pp <- pp[samplename %in% pc$cn_key]
   for (i in seq_len(nrow(pc))) {
     r <- pp[samplename == pc$cn_key[i]]
