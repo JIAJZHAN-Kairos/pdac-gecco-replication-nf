@@ -11,7 +11,9 @@ work=$PWD
 # funseq2.1.0.tar.gz in the FunSeq2 repo is gzip-compressed twice
 mkdir -p fs && pigz -dc "$code" | pigz -dc | tar xf - -C fs
 cd fs/funseq2-1.0
+rmdir data   # the code archive ships an empty data/ directory
 ln -s "$data" data
+test -s data/1kg.phase1.snp.bed.gz
 mkdir -p wbin
 printf '#!/usr/bin/env bash\nexec bedtools intersect "$@"\n' > wbin/intersectBed
 printf '#!/usr/bin/env bash\nexec bedtools getfasta "$@"\n' > wbin/fastaFromBed
