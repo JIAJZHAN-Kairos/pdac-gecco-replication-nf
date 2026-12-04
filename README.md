@@ -37,7 +37,14 @@ Both pieces of code are fetched at pinned commits at run time; nothing of theirs
   fd24b24, with the original Makefile flags (`-O3 -DJASPAR=1 -DPROGRAM=1`), and checked on a
   test matrix. It does not change `Recur.Summary` or the GECCO steps.
 * FunSeq2 runs donors in batches; `Recur.Summary` is recomputed once over all batches with
-  FunSeq2's own `recur` routine.
+  FunSeq2's own `recur` routine, on the batch outputs joined under a single VCF header (`recur`
+  does not skip `#` lines, so repeated headers would become fake recurrent variants).
+* TFP elements are matched exactly (`TFP.<class>` in the ENCODE annotation, `TFP(<class>|…)` in
+  `Recur.Summary`). GECCO's `grep TFP` also picks up the pseudogene
+  `ENSG00000242337.1[TFP1]` (10 exons on chr3), which becomes a fake TF class; with 611 donors 3
+  carry a mutation in it, so it reaches `Recur.Summary` with an empty class name and the class
+  table join in `gecco.sh` fails (division by zero). The same exact match is used by EMS and the
+  pathway module.
 * Expression: CPM from raw counts in place of ICGC FPKM (the per-gene test is unchanged by gene
   length). Symbols mapped to Ensembl IDs with GENCODE v41.
 * bedtools 2.23.0 and tabix 0.2.6 (2015 versions; FunSeq2 uses `tabix -B`); `intersectBed` and

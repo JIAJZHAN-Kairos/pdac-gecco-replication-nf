@@ -28,7 +28,7 @@ rs <- fread(a[2], header = FALSE, sep = "\t", select = c(1:4, 6), col.names = c(
 rs[, n_donors := sapply(strsplit(donors, ","), function(z) uniqueN(sub("\\(.*", "", z[grepl("^DO", z)])))]
 rs[, id := .I]
 rs <- merge(rs, map_gene(rs), by = "id", all.x = TRUE)
-tf <- fread(cmd = paste("gzip -dc", shQuote(a[4]), "| grep TFP | sed 's/TFP.//g'"), header = FALSE, select = 1:4,
+tf <- fread(cmd = paste("gzip -dc", shQuote(a[4]), "| grep -E '[[:space:]]TFP[.]' | sed 's/TFP.//g'"), header = FALSE, select = 1:4,
             col.names = c("chr", "s", "e", "class"))
 tf[, id := .I]
 suz <- tf[class == "SUZ12"]

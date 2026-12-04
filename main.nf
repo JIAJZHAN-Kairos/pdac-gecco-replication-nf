@@ -169,11 +169,16 @@ process RECUR {
     script:
     """
     mkdir fs && pigz -dc ${code} | pigz -dc | tar xf - -C fs
-    cat ${vcfs} > Output.vcf
+    # one header, as in a single FunSeq2 run: Funseq_SNV::recur does not skip '#' lines, so each
+    # extra batch header became a fake variant id that "recurred" across batches
+    first=1
+    for f in ${vcfs}; do
+        if [ \$first = 1 ]; then cat \$f; first=0; else grep -v '^#' \$f || true; fi
+    done > Output.vcf
     funseq_recur.pl fs/funseq2-1.0/Funseq2/lib Output.vcf ${lite} Recur.Summary Candidates.Summary
     printf "donors\\t%s\\nsnv_records\\t%s\\nrecur_lines\\t%s\\ntfp_lines\\t%s\\n" \\
       "\$(grep -o 'SAMPLE=[^;]*' Output.vcf | sort -u | wc -l)" "\$(grep -c 'SAMPLE=' Output.vcf)" \\
-      "\$(wc -l < Recur.Summary)" "\$(grep -c TFP Recur.Summary || true)" > recur_counts.tsv
+      "\$(wc -l < Recur.Summary)" "\$(grep -c '^TFP(' Recur.Summary || true)" > recur_counts.tsv
     rm Output.vcf
     """
 }

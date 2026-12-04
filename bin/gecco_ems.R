@@ -34,7 +34,7 @@ ex <- ex[ensg %in% act]
 ge <- fread(a[6], header = FALSE, col.names = c("chr", "s", "e", "ensg"))
 ge <- ge[ensg %in% act]
 ge[, `:=`(s2 = s - 2000, e2 = e + 2000)]
-tf <- fread(cmd = paste("gzip -dc", shQuote(a[5]), "| grep TFP | sed 's/TFP.//g'"), header = FALSE, select = 1:4,
+tf <- fread(cmd = paste("gzip -dc", shQuote(a[5]), "| grep -E '[[:space:]]TFP[.]' | sed 's/TFP.//g'"), header = FALSE, select = 1:4,
             col.names = c("chr", "s", "e", "class"))
 setkey(ge, chr, s2, e2)
 ov <- foverlaps(tf[, .(chr, s2 = s, e2 = e, class)], ge, by.x = c("chr", "s2", "e2"), nomatch = NULL)
