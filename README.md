@@ -69,3 +69,10 @@ Both pieces of code are fetched at pinned commits at run time; nothing of theirs
 | GECCO_CORR | corrected expression test on the GECCO TFP → gene links and mutated-donor sets (fixed mode): voom log-CPM with precision weights, weighted model `expr ~ batch [+ purity + gene CN] + mutated`, P from permuting "mutated" within RNA batch × mutation-burden tertile (1,000 → 10,000 → 100,000 while P stays small), `qvalue`. Models: `full` (donors with covariates) and `batch` (all RNA donors). Negative control: each mutated-donor set against 20 random expressed genes on other chromosomes; P should be uniform there |
 | GECCO_EMS | expression modulation score per TFP class, from the paper's Online Methods §8 (the code is not in the repository): FPKM, genes with 0 in ≥ 90 % of donors dropped, mean over donors of log2(mean proximal / mean non-proximal); activator / repressor = EMS beyond 1 SD of the mean; their class mutation rates against the rest (Wilcoxon, t test) |
 | GECCO_PATHWAY | hypergeometric enrichment, MSigDB GO:BP and legacy KEGG via msigdbr (stand-in for DAVID; versions written to `pathway_versions.<mode>.tsv`; SP_PIR_KEYWORDS, PANTHER and SMART not available), Bonferroni < 0.05; lists: genes near TFPs mutated in > 5 donors, genes near recurrently mutated SUZ12 TFPs, genes near SUZ12 TFPs never recurrently mutated; universes genome and TFP-proximal |
+
+## Optional inputs for subset runs
+* `--recur_donors <file>`: donor ids (`DOPT####`, one per line). `Recur.Summary` is computed on these
+  donors only; FunSeq2 output is per variant, so cached FunSeq2 tasks are reused.
+* `--exp_dir <folder>`: a prepared `EXP/exp_seq.cleaned` (GECCO format: donor, normalized value,
+  raw count, Ensembl gene) and `expr_donors.tsv`; `EXPR_PREP` is skipped. Used to test the
+  paper's own ICGC FPKM on the donors shared with the paper.

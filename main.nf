@@ -162,6 +162,7 @@ process RECUR {
     tuple val(mode), path(vcfs)
     path code
     path lite
+    path keep
     output:
     tuple val(mode), path("Recur.Summary"), emit: recur
     path 'Candidates.Summary'
@@ -174,7 +175,16 @@ process RECUR {
     first=1
     for f in ${vcfs}; do
         if [ \$first = 1 ]; then cat \$f; first=0; else grep -v '^#' \$f || true; fi
-    done > Output.vcf
+    done > Output.all.vcf
+    # --recur_donors: recurrence over a subset of donors (FunSeq2 annotates each variant on its
+    # own, so the per-donor FunSeq2 output is reused unchanged)
+    if [ -s ${keep} ]; then
+        awk 'NR==FNR { k[\$1] = 1; next } /^#/ { print; next }
+             match(\$0, /SAMPLE=[^;]*/) { if (substr(\$0, RSTART + 7, RLENGTH - 7) in k) print }' ${keep} Output.all.vcf > Output.vcf
+    else
+        mv Output.all.vcf Output.vcf
+    fi
+    rm -f Output.all.vcf
     funseq_recur.pl fs/funseq2-1.0/Funseq2/lib Output.vcf ${lite} Recur.Summary Candidates.Summary
     printf "donors\\t%s\\nsnv_records\\t%s\\nrecur_lines\\t%s\\ntfp_lines\\t%s\\n" \\
       "\$(grep -o 'SAMPLE=[^;]*' Output.vcf | sort -u | wc -l)" "\$(grep -c 'SAMPLE=' Output.vcf)" \\
@@ -323,13 +333,24 @@ workflow {
     tfm = BUILD_TFM()
     prep = PREP_HG19(file(params.maf), file("${params.resources}/hg38ToHg19.over.chain.gz"))
     beds = DONOR_BEDS(prep.snv, file(params.hg19_fasta), file("${params.hg19_fasta}.fai"), prep.filter, file(params.rna_patients))
-    expr = EXPR_PREP(file(params.expr_counts), file(params.expr_samples), file("${params.resources}/gencode.v41.annotation.gtf.gz"), beds.donors)
+    // --exp_dir: a prepared expression folder (EXP/exp_seq.cleaned + expr_donors.tsv), e.g. the
+    // ICGC FPKM the paper used; otherwise built from raw counts
+    def expr
+    if (params.exp_dir) {
+        expr = [exp: Channel.value(file("${params.exp_dir}/EXP", type: 'dir')),
+                donors: Channel.value(file("${params.exp_dir}/expr_donors.tsv"))]
+    } else {
+        expr = EXPR_PREP(file(params.expr_counts), file(params.expr_samples), file("${params.resources}/gencode.v41.annotation.gtf.gz"), beds.donors)
+    }
 
-    batches = beds.asis.flatten().collate(params.funseq_batch).map { ['asis', it] }
-        .mix(beds.fixed.flatten().collate(params.funseq_batch).map { ['fixed', it] })
+    // batches in file-name order, so that FunSeq2 tasks resume from cache
+    def sorted = { ch -> ch.flatten().toSortedList { a, b -> a.name <=> b.name }.flatMap { it }.collate(params.funseq_batch) }
+    batches = sorted(beds.asis).map { ['asis', it] }
+        .mix(sorted(beds.fixed).map { ['fixed', it] })
         .filter { modes.contains(it[0]) }
     fs = FUNSEQ(batches, code.funseq, fsdata.full, tfm.bin)
-    rc = RECUR(fs.vcf.groupTuple(), code.funseq, fsdata.lite)
+    keep = file(params.recur_donors ?: "${projectDir}/assets/NO_FILE")
+    rc = RECUR(fs.vcf.groupTuple(), code.funseq, fsdata.lite, keep)
     tfp = GECCO_TFP(rc.recur, code.gecco, fsdata.lite)
     pv = GECCO_PVAL(tfp.splits.flatMap { m, sp -> (sp instanceof List ? sp : [sp]).collect { f -> [m, f] } }, code.gecco, expr.exp)
     fdr = GECCO_FDR(pv.done.groupTuple())
