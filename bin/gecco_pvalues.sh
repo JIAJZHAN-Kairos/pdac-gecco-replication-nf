@@ -46,5 +46,10 @@ else
   echo "asis: calculate_pvalues.py stopped early, as the original does" >&2
 fi
 test -f ${split}_done
-noexp=$(awk -F '\t' 'NF < 10 || $10 == ""' ${split}_mapped 2>/dev/null | wc -l)
-echo "PVSTATS mapped=$(cat ${split}_mapped 2>/dev/null | wc -l) done=$(wc -l < ${split}_done) mapped_without_expression=${noexp}"
+# A split with no mapped TFP has no _mapped file (pipefail would turn the missing file into a failure)
+mapped=0; noexp=0
+if [ -f ${split}_mapped ]; then
+  mapped=$(wc -l < ${split}_mapped)
+  noexp=$(awk -F '\t' 'NF < 10 || $10 == ""' ${split}_mapped | wc -l)
+fi
+echo "PVSTATS mapped=${mapped} done=$(wc -l < ${split}_done) mapped_without_expression=${noexp}"
