@@ -214,8 +214,9 @@ process GECCO_PVAL {
     output:
     tuple val(mode), path("${split.name}_done"), emit: done
     script:
+    def strict = mode == 'fixed' ? ' strict' : ''   // empty for asis keeps its cached tasks
     """
-    gecco_pvalues.sh ${gecco} ${split} ${mode} ${params.n_perm}
+    gecco_pvalues.sh ${gecco} ${split} ${mode} ${params.n_perm}${strict}
     """
 }
 

@@ -25,8 +25,16 @@ Both pieces of code are fetched at pinned commits at run time; nothing of theirs
   * BED coordinates copied from ICGC SSM style (1-based, start = end for an SNV);
   * the `break` in `calculate_pvalues.sh` that stops each of the 256 splits after 100 TFPs;
   * `grep -v "E-"`, which drops expression values written in scientific notation;
-  * dropping rows with P = 0 after `qvalue`.
-* **fixed**: 0-based BED, no `break`, no `grep -v "E-"`, rows with P = 0 kept.
+  * dropping rows with P = 0 after `qvalue`;
+  * `calculate_pvalues.py` stopping with IndexError at the first TFP whose gene has no
+    expression values (a gene in `genes_ensembl` absent from the expression matrix), which loses
+    the rest of that split; the task log says where it stopped.
+* **fixed**: 0-based BED, no `break`, no `grep -v "E-"`, rows with P = 0 kept, and a TFP whose
+  gene has no expression values is skipped instead of ending the split. A failure of
+  `calculate_pvalues.py` fails the task (each task log has a `PVSTATS` line with mapped / tested
+  / no-expression row counts). The first 611-donor run (`5i9kGXLFOgWPGI`) lacked this: its
+  fixed-mode wrapper hid the IndexError, so only 43,398 rows were tested and its expression
+  results are void.
 
 ## Deviations that apply to both modes
 * Mutations: GRCh38 calls lifted to hg19 (strict, one chain hit). SNVs only are given to FunSeq2;
